@@ -6,10 +6,12 @@ package odf
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/xml"
 	"errors"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,6 +34,13 @@ var (
 // "odf". A container that is not a ZIP, that lacks content.xml, that holds a
 // corrupt entry, or whose XML is malformed returns an error.
 func Parse(src []byte) (*richdoc.Document, error) {
+	return ParseContext(context.Background(), src, Options{})
+}
+
+func parse(ctx context.Context, src []byte, opt Options) (*richdoc.Document, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	zr, err := zip.NewReader(bytes.NewReader(src), int64(len(src)))
 	if err != nil {
 		return nil, err
@@ -45,15 +54,22 @@ func Parse(src []byte) (*richdoc.Document, error) {
 		return nil, errTooLarge{want: uint64(len(zr.File)), limit: maxParts}
 	}
 	p := &parser{
-		parts:    make(map[string][]byte, len(zr.File)),
-		styles:   make(map[string]styleProps),
-		lists:    make(map[string]listInfo),
-		manifest: make(map[string]string),
+		ctx:        ctx,
+		opt:        opt,
+		cellsLeft:  opt.MaxCells,
+		spacesLeft: opt.MaxSpaces,
+		parts:      make(map[string][]byte, len(zr.File)),
+		styles:     make(map[string]styleProps),
+		lists:      make(map[string]listInfo),
+		manifest:   make(map[string]string),
 	}
 	// total is what the package has come to so far. One entry under the
 	// per-entry ceiling says nothing about a thousand of them.
 	var total uint64
 	for _, f := range zr.File {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		left := uint64(maxPartBytes)
 		if room := uint64(maxPackageBytes) - total; room < left {
 			left = room
@@ -106,6 +122,10 @@ func Parse(src []byte) (*richdoc.Document, error) {
 }
 
 type parser struct {
+	ctx        context.Context
+	opt        Options
+	cellsLeft  int // of opt.MaxCells
+	spacesLeft int // of opt.MaxSpaces
 	// sheet says the body being walked is a spreadsheet, whose tables carry
 	// a name and whose rows are padded.
 	sheet    bool
@@ -345,6 +365,9 @@ func (p *parser) parseBlocks(dec *xml.Decoder, end xml.Name) ([]richdoc.Block, e
 }
 
 func (p *parser) parseBlock(dec *xml.Decoder, se xml.StartElement, off int64) ([]richdoc.Block, error) {
+	if err := p.ctx.Err(); err != nil {
+		return nil, err
+	}
 	switch se.Name.Local {
 	case "h":
 		return p.one(p.parseHeading(dec, se))
@@ -545,6 +568,12 @@ func (p *parser) parseTable(dec *xml.Decoder, se xml.StartElement) (richdoc.Bloc
 					if len(cells) == 0 {
 						n = 0
 					}
+					if err := p.takeCells(n, len(cells)); err != nil {
+						return nil, err
+					}
+					// Copied: the slice still owns the room the trimmed
+					// padding took, a thousand cells on every row.
+					cells = slices.Clone(cells)
 				} else {
 					n = 1
 				}
@@ -586,6 +615,12 @@ func (p *parser) parseRows(dec *xml.Decoder, end xml.Name) ([][]richdoc.Cell, []
 				if err != nil {
 					return nil, nil, err
 				}
+				// A header row keeps its padding, so it pays for it.
+				if p.sheet {
+					if err := p.takeCells(1, len(cells)); err != nil {
+						return nil, nil, err
+					}
+				}
 				rows = append(rows, cells)
 				aligns = append(aligns, al)
 			} else if err := dec.Skip(); err != nil {
@@ -610,6 +645,9 @@ func (p *parser) parseRow(dec *xml.Decoder, end xml.Name) ([]richdoc.Cell, []ric
 		switch e := tok.(type) {
 		case xml.StartElement:
 			if e.Name.Local == "table-cell" {
+				if err := p.ctx.Err(); err != nil {
+					return nil, nil, err
+				}
 				n := 1
 				if p.sheet {
 					if n = repeatOf(e, "number-columns-repeated"); n > maxRepeatColumns {
@@ -619,6 +657,12 @@ func (p *parser) parseRow(dec *xml.Decoder, end xml.Name) ([]richdoc.Cell, []ric
 				cell, a, err := p.parseCell(dec, e.Name)
 				if err != nil {
 					return nil, nil, err
+				}
+				// One row is held whole before its padding can be trimmed, so
+				// it is bounded here; the budget is spent by the caller, on
+				// what is kept.
+				if p.sheet && len(cells)+n > p.opt.MaxCells {
+					return nil, nil, p.tooManyCells()
 				}
 				for i := 0; i < n; i++ {
 					cells = append(cells, cell)
@@ -733,6 +777,10 @@ func (p *parser) parseInlineElement(dec *xml.Decoder, se xml.StartElement, off i
 		if err := dec.Skip(); err != nil {
 			return nil, err
 		}
+		if n > p.spacesLeft {
+			return nil, &LimitError{What: "spaces asked for by text:s", Limit: p.opt.MaxSpaces}
+		}
+		p.spacesLeft -= n
 		return []richdoc.Inline{richdoc.Text{Value: strings.Repeat(" ", n)}}, nil
 	case "frame":
 		img, err := p.parseImage(dec, se)

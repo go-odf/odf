@@ -1,0 +1,4 @@
+go test fuzz v1
+string("<table:table table:name=\"S\"><table:table-row><table:table-cell><text:p><text:s text:c=\"9223372036854775807\"/></text:p></table:table-cell></table:table-row></table:table>")
+int(16)
+int(16)

@@ -73,6 +73,8 @@ func (e errTooLarge) Error() string {
 	return fmt.Sprintf("%s says it opens to %d bytes, past the %d allowed", e.entry, e.want, e.limit)
 }
 
+func (e errTooLarge) Is(target error) bool { return target == ErrTooLarge }
+
 // errTooDeep is returned when elements nest further than [maxDepth].
 type errTooDeep struct{ limit int }
 
