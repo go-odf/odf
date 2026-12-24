@@ -46,6 +46,19 @@ func refused(t *testing.T, err error, what string, limit int) {
 	}
 }
 
+// A row without cells spends nothing, however often it is repeated.
+func TestARowWithoutCellsCostsNothing(t *testing.T) {
+	p := &parser{cellsLeft: 1}
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("a width of zero: %v", r)
+		}
+	}()
+	if err := p.takeCells(65536, 0); err != nil || p.cellsLeft != 1 {
+		t.Fatalf("error %v, %d cells left, want none and 1", err, p.cellsLeft)
+	}
+}
+
 // Each element is under the cap on one repeat; it is their sum that was not
 // bounded. 4 000 of these ran out of 4 GiB.
 func TestRepeatedRowsAreRefused(t *testing.T) {
@@ -120,16 +133,17 @@ func TestTrimmedPaddingIsNotKept(t *testing.T) {
 }
 
 func TestTextSpacesAreRefused(t *testing.T) {
-	// The largest count panicked in strings.Repeat.
-	_, err := Parse(odtOf(t, `<text:p><text:s text:c="9223372036854775807"/></text:p>`))
-	refused(t, err, "spaces", DefaultMaxSpaces)
-
 	src := odtOf(t, `<text:p><text:s text:c="3"/>a<text:s text:c="2"/></text:p>`)
 	if _, err := ParseContext(context.Background(), src, Options{MaxSpaces: 5}); err != nil {
 		t.Fatalf("five spaces under a limit of five: %v", err)
 	}
-	_, err = ParseContext(context.Background(), src, Options{MaxSpaces: 4})
+	_, err := ParseContext(context.Background(), src, Options{MaxSpaces: 4})
 	refused(t, err, "spaces", 4)
+
+	// The largest count panicked in strings.Repeat. It comes second, so that
+	// a missing check is first reported by the assertion above.
+	_, err = Parse(odtOf(t, `<text:p><text:s text:c="9223372036854775807"/></text:p>`))
+	refused(t, err, "spaces", DefaultMaxSpaces)
 }
 
 func TestAPackageCeilingIsErrTooLarge(t *testing.T) {
