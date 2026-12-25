@@ -220,7 +220,10 @@ whole document, because a few attributes are counts:
 | spaces asked for by `<text:s>` | 4 194 304 (`Options.MaxSpaces`) | the count was used as given, and the largest one panicked |
 
 A refusal is a `*LimitError`, matched by `errors.Is(err, odf.ErrTooLarge)`, as
-are the package ceilings. A spreadsheet with more cells than the default, which
+are the refusals of the ceilings above, nesting and pages included. A row is held
+whole before the empty cells it ends with are trimmed, so those count against
+`MaxCells` for that one row: with a limit of 1 000, one cell padded to 1 024
+columns is refused. A spreadsheet with more cells than the default, which
 earlier releases accepted, is now refused unless `Options.MaxCells` is raised.
 
 For scale: the `content.xml` of OpenSSL's own six-sheet `lifecycles.ods` — a

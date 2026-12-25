@@ -82,6 +82,8 @@ func (e errTooDeep) Error() string {
 	return fmt.Sprintf("elements nest more than %d deep", e.limit)
 }
 
+func (e errTooDeep) Is(target error) bool { return target == ErrTooLarge }
+
 // slurpWithin reads one ZIP entry, refusing to hold more than limit bytes.
 //
 // The DECLARED size decides, and it decides before a single byte is inflated,
@@ -166,3 +168,5 @@ type errTooManyPages struct{ limit int }
 func (e errTooManyPages) Error() string {
 	return fmt.Sprintf("the document holds more than %d pages", e.limit)
 }
+
+func (e errTooManyPages) Is(target error) bool { return target == ErrTooLarge }

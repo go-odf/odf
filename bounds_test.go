@@ -92,7 +92,8 @@ func TestHeaderRowsPayToo(t *testing.T) {
 	refused(t, err, "table cells", 1)
 }
 
-// A row is bounded while it is read, before anything is trimmed from it.
+// A row is bounded while it is read, before anything is trimmed from it: its
+// padding counts against the width, though not against the budget.
 func TestOneWideRowIsRefused(t *testing.T) {
 	wide := `<table:table-cell table:number-columns-repeated="1024"/>`
 	src := odsOf(t, table(`<table:table-row>`+wide+wide+`</table:table-row>`))
@@ -101,6 +102,38 @@ func TestOneWideRowIsRefused(t *testing.T) {
 	}
 	_, err := ParseContext(context.Background(), src, Options{MaxCells: 2047})
 	refused(t, err, "table cells", 2047)
+
+	// One real cell padded to 1 025.
+	one := `<table:table-cell><text:p>x</text:p></table:table-cell>`
+	src = odsOf(t, table(`<table:table-row>`+one+wide+`</table:table-row>`))
+	_, err = ParseContext(context.Background(), src, Options{MaxCells: 1000})
+	refused(t, err, "table cells", 1000)
+}
+
+// A row without cells is still read, so it is still a place to stop.
+func TestEveryRowIsALookAtTheContext(t *testing.T) {
+	const rows = 100000
+	src := odsOf(t, table(strings.Repeat("<table:table-row/>", rows)))
+	c := &doneAfter{Context: context.Background(), left: 1 << 30}
+	if _, err := ParseContext(c, src, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	// Entry, two package entries and the table block, then the rows.
+	if c.looks != 4+rows {
+		t.Fatalf("looked %d times, want %d", c.looks, 4+rows)
+	}
+}
+
+// The nesting and page ceilings are refusals for size too.
+func TestDepthAndPageCeilingsAreErrTooLarge(t *testing.T) {
+	for _, err := range []error{errTooDeep{}, errTooManyPages{}} {
+		if !errors.Is(err, ErrTooLarge) {
+			t.Errorf("%T does not match ErrTooLarge", err)
+		}
+		if errors.Is(err, context.Canceled) {
+			t.Errorf("%T matches anything", err)
+		}
+	}
 }
 
 // The padding every sheet row ends with must not stay allocated behind the
@@ -177,9 +210,9 @@ func TestParseContextStops(t *testing.T) {
 	if _, err := ParseContext(all, src, Options{}); err != nil {
 		t.Fatal(err)
 	}
-	// Entry, two package entries, the table block, one cell in each row.
-	if all.looks != 6 {
-		t.Fatalf("looked %d times, want 6", all.looks)
+	// Entry, two package entries, the table block, and each row and its cell.
+	if all.looks != 8 {
+		t.Fatalf("looked %d times, want 8", all.looks)
 	}
 	for n := 0; n < all.looks; n++ {
 		c := &doneAfter{Context: context.Background(), left: n}

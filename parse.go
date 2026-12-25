@@ -635,6 +635,10 @@ func (p *parser) parseRows(dec *xml.Decoder, end xml.Name) ([][]richdoc.Cell, []
 }
 
 func (p *parser) parseRow(dec *xml.Decoder, end xml.Name) ([]richdoc.Cell, []richdoc.Alignment, error) {
+	// A row need not have a cell, so it is a place to stop by itself.
+	if err := p.ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	var cells []richdoc.Cell
 	var aligns []richdoc.Alignment
 	for {
