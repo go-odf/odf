@@ -169,9 +169,15 @@ subject.
 
 ```go
 func Parse(src []byte) (*richdoc.Document, error)
+func ParseContext(ctx context.Context, src []byte, opt Options) (*richdoc.Document, error)
 func Write(d *richdoc.Document) ([]byte, error)
 func WritePresentation(p Presentation) ([]byte, error)
 ```
+
+`ParseContext` returns the context's error once it is done: it looks before each
+package entry, each block and each table row and cell. The passes over styles,
+manifest and nesting depth are not interrupted; the package ceilings bound them.
+`Options` sets the two document ceilings below, zero meaning the default.
 
 `Parse` opens the ZIP, reads `content.xml` (resolving span formatting against
 the automatic styles there and the named styles in `styles.xml`), consults
@@ -204,6 +210,21 @@ likes repetition.
 | entries | 8 192 | it decides an allocation made *before anything is read* |
 | nesting | 256 | the bytes are small and it is the **shape** that costs |
 | pages | 65 536 | a page costs a heading and a walk, so the ceiling is generous; it is there so that a file *claiming* four million pages is refused rather than walked |
+
+Two more ceilings bound what `content.xml` asks to have **built**, over the
+whole document, because a few attributes are counts:
+
+| | | |
+| --- | --- | --- |
+| spreadsheet cells, all tables together | 4 194 304 (`Options.MaxCells`) | a repeat attribute was capped one element at a time: a 572-byte `.ods` of 200 rows, each repeated 65 536 times, allocated 1.8 GB |
+| spaces asked for by `<text:s>` | 4 194 304 (`Options.MaxSpaces`) | the count was used as given, and the largest one panicked |
+
+A refusal is a `*LimitError`, matched by `errors.Is(err, odf.ErrTooLarge)`, as
+are the refusals of the ceilings above, nesting and pages included. A row is held
+whole before the empty cells it ends with are trimmed, so those count against
+`MaxCells` for that one row: with a limit of 1 000, one cell padded to 1 024
+columns is refused. A spreadsheet with more cells than the default, which
+earlier releases accepted, is now refused unless `Options.MaxCells` is raised.
 
 For scale: the `content.xml` of OpenSSL's own six-sheet `lifecycles.ods` — a
 workbook that pads every row to 1024 columns and asks for a million rows — is

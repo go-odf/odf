@@ -1,0 +1,4 @@
+go test fuzz v1
+string("<table:table table:name=\"S\"><table:table-row table:number-rows-repeated=\"65536\"><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row></table:table>")
+int(4095)
+int(1)
